@@ -1,1 +1,5 @@
-export { default } from "./src/plugin.js";
+export {
+  createMusePlugin,
+  default,
+  type MusePluginOptions,
+} from "./src/plugin.js";

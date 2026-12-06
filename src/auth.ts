@@ -16,6 +16,10 @@ const KEY_CACHE_TTL_MS = 5 * 60_000;
 const keyCache = new Map<string, { key: string; expiresAt: number }>();
 const pendingMints = new Map<string, Promise<string>>();
 
+export type SubscriptionAccessTokenSource = (
+  signal: AbortSignal | undefined,
+) => Promise<string | undefined>;
+
 export function museAuthPath(env: NodeJS.ProcessEnv = process.env): string {
   if (env.MUSE_AUTH_PATH) return env.MUSE_AUTH_PATH;
 
@@ -34,6 +38,7 @@ export function invalidateMuseSubscriptionKeys(): void {
 export async function resolveMuseSubscriptionKey(
   options: {
     authPath?: string;
+    readSubscriptionAccessToken?: SubscriptionAccessTokenSource;
     fetch?: typeof globalThis.fetch;
     signal?: AbortSignal;
     /** Base delay between mint retries; tests set 0. */
@@ -42,9 +47,19 @@ export async function resolveMuseSubscriptionKey(
 ): Promise<string | undefined> {
   options.signal?.throwIfAborted();
 
-  const authPath = options.authPath ?? museAuthPath();
-  const accessToken = await readOAuthAccessToken(authPath);
-  if (!accessToken) return undefined;
+  const source = options.readSubscriptionAccessToken;
+  const authPath = source ? "embedded" : (options.authPath ?? museAuthPath());
+  let accessToken: string | undefined;
+  try {
+    accessToken = source
+      ? await source(options.signal)
+      : await readOAuthAccessToken(authPath);
+  } catch {
+    options.signal?.throwIfAborted();
+    throw new Error("Configured Muse subscription credential is unavailable.");
+  }
+  options.signal?.throwIfAborted();
+  if (!accessToken || /\s/.test(accessToken)) return undefined;
 
   const cacheKey = `${authPath}\n${accessToken}`;
   const cached = keyCache.get(cacheKey);
