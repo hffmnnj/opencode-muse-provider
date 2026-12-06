@@ -169,6 +169,46 @@ The request is sent to `https://api.meta.ai/v1/responses`. This version does
 not expose a custom endpoint setting. Do not use an HTTP interception proxy or
 other untrusted network endpoint with a Muse credential.
 
+### Server-side embedding without an OpenCode session
+
+Import `prepareMuseSubscriptionHeaders` and `MUSE_RESPONSES_URL` from
+`opencode-muse-provider` to prepare headers for a direct Responses request.
+The helper accepts only the exact Responses URL and requires the application's
+async OAuth token reader. It never uses the CLI login or environment API keys,
+including when the reader returns no token. It uses the same subscription key
+mint and in-memory cache as the plugin, but calls the reader before every
+request. Optional `fetch` overrides only the mint transport; supply it only
+from trusted server code.
+
+```ts
+import {
+  MUSE_RESPONSES_URL,
+  prepareMuseSubscriptionHeaders,
+} from "opencode-muse-provider";
+
+const modelId = "muse-spark-1.3-contributor";
+const headers = await prepareMuseSubscriptionHeaders({
+  url: MUSE_RESPONSES_URL,
+  modelId,
+  readSubscriptionAccessToken, // app-owned async reader; receives signal
+  signal,
+});
+const response = await fetch(MUSE_RESPONSES_URL, {
+  method: "POST",
+  headers,
+  body: JSON.stringify({ model: modelId, input, stream: true }),
+  redirect: "error",
+  signal,
+});
+```
+
+The returned headers are fresh; only `Content-Type` (default
+`application/json`) is copied from optional input headers. The helper sets
+Contributor mode from the selected ID; it does not rewrite the request body,
+send it, or handle the response. The existing OpenCode request transform still
+applies wire model aliases such as Ember Contributor → Ember. For the embedded
+Spark 1.3 Contributor example above, the selected and wire model IDs match.
+
 ## Development
 
 Requires Node.js 18.17 or newer. Building the local runtime bundle also requires Bun.
