@@ -13,7 +13,10 @@ import { AI } from "@opencode/ai/promise";
 import { protocol } from "@opencode/ai/protocols/meta-responses";
 import { responses } from "@opencode/ai/providers/meta";
 import sourceMusePlugin, { createMusePlugin } from "../src/plugin.js";
-import builtMusePlugin from "../dist/index.js";
+import builtMusePlugin, {
+  MUSE_RESPONSES_URL,
+  prepareMuseSubscriptionHeaders,
+} from "../dist/index.js";
 import {
   invalidateMuseSubscriptionKeys,
   museAuthPath,
@@ -1565,6 +1568,215 @@ async function testEmbeddedHostOwnsItsSubscription() {
   }
 }
 
+async function testStatelessHeadersRequireExactRouteAndAppToken() {
+  assert.equal(MUSE_RESPONSES_URL, "https://api.meta.ai/v1/responses");
+  const directory = await mkdtemp(
+    join(testBaseDirectory, "muse-stateless-auth-"),
+  );
+  try {
+    const authPath = await writeSubscriptionAuth(directory);
+    await withEnvironment(
+      {
+        MUSE_AUTH_PATH: authPath,
+        MUSE_API_KEY: cachedKey,
+        META_API_KEY: cachedKey,
+      },
+      async () => {
+        let reads = 0;
+        let mintCalls = 0;
+        globalThis.fetch = async () => {
+          mintCalls++;
+          return Response.json({ is_subs_active: true, api_key: mintedKey });
+        };
+        const options = {
+          url: MUSE_RESPONSES_URL,
+          modelId: "muse-spark-1.3-contributor",
+          readSubscriptionAccessToken: async () => {
+            reads++;
+            return undefined;
+          },
+        };
+        const failure = {
+          message:
+            "Refusing to send Muse credentials to an unexpected endpoint. Expected https://api.meta.ai/v1/responses.",
+        };
+        for (const url of [
+          `${MUSE_RESPONSES_URL}?token=${oauthToken}`,
+          `${MUSE_RESPONSES_URL}?`,
+          `${MUSE_RESPONSES_URL}#`,
+          `${MUSE_RESPONSES_URL}/`,
+          "https://api.meta.ai:443/v1/responses",
+          "https://api.meta.ai.invalid/v1/responses",
+          "http://api.meta.ai/v1/responses",
+          "https://api.meta.ai/v1/other",
+        ]) {
+          await assert.rejects(
+            prepareMuseSubscriptionHeaders({ ...options, url }),
+            failure,
+          );
+        }
+        assert.equal(reads, 0);
+        await assert.rejects(
+          prepareMuseSubscriptionHeaders({
+            ...options,
+            readSubscriptionAccessToken: undefined!,
+          }),
+          {
+            message:
+              "An application Muse subscription credential source is required.",
+          },
+        );
+        await assert.rejects(prepareMuseSubscriptionHeaders(options), {
+          message: "Configured Muse subscription credential is unavailable.",
+        });
+        assert.equal(reads, 1);
+        assert.equal(mintCalls, 0, "no fallback to the valid ambient login");
+      },
+    );
+  } finally {
+    await removeFixtureDirectory(directory);
+  }
+}
+
+async function testStatelessHeadersRespectCancellationAndRedactFailures() {
+  const controller = new AbortController();
+  let reads = 0;
+  let mintCalls = 0;
+  const options = {
+    url: MUSE_RESPONSES_URL,
+    modelId: "muse-spark-1.3-contributor",
+    signal: controller.signal,
+    fetch: mintFetch(() => {
+      mintCalls++;
+      queueMicrotask(() => controller.abort(new Error(oauthToken)));
+      return new Response(oauthToken, { status: 401 });
+    }),
+    readSubscriptionAccessToken: async (signal?: AbortSignal) => {
+      assert.equal(signal, controller.signal);
+      reads++;
+      return oauthToken;
+    },
+  };
+  const aborted = {
+    name: "AbortError",
+    message: "Muse subscription request was aborted.",
+  };
+
+  // A canceled waiter must not publish headers; the other waiter gets a safe mint error.
+  await Promise.all([
+    assert.rejects(prepareMuseSubscriptionHeaders(options), aborted),
+    assert.rejects(
+      prepareMuseSubscriptionHeaders({
+        ...options,
+        signal: undefined,
+        readSubscriptionAccessToken: async () => oauthToken,
+      }),
+      { message: "Unable to prepare Muse Code subscription credentials." },
+    ),
+  ]);
+  await assert.rejects(prepareMuseSubscriptionHeaders(options), aborted);
+  assert.equal(reads, 1, "pre-aborted calls do not acquire credentials");
+  assert.equal(mintCalls, 1);
+
+  const duringLookup = new AbortController();
+  await assert.rejects(
+    prepareMuseSubscriptionHeaders({
+      ...options,
+      signal: duringLookup.signal,
+      readSubscriptionAccessToken: async () => {
+        duringLookup.abort(new Error(oauthToken));
+        return oauthToken;
+      },
+    }),
+    aborted,
+  );
+  assert.equal(
+    mintCalls,
+    1,
+    "a token delivered after cancellation must not mint",
+  );
+  await assert.rejects(
+    prepareMuseSubscriptionHeaders({
+      ...options,
+      signal: undefined,
+      readSubscriptionAccessToken: async () => {
+        throw new Error(oauthToken);
+      },
+    }),
+    { message: "Unable to prepare Muse Code subscription credentials." },
+  );
+}
+
+async function testStatelessHeadersUseSharedMintAndFreshTrustedHeaders() {
+  let reads = 0;
+  let mintCalls = 0;
+  let token: string | undefined = oauthToken;
+  const input = new Headers({
+    authorization: `Bearer ${cachedKey}`,
+    "x-api-key": cachedKey,
+    cookie: cachedKey,
+    host: "api.meta.ai.invalid",
+    "content-type": "application/json; charset=utf-8",
+    "x-tbh-session-id": "untrusted-session",
+    "x-tbh-contributor-mode": "0",
+  });
+  const options = {
+    url: MUSE_RESPONSES_URL,
+    headers: input,
+    modelId: "muse-spark-1.3-contributor",
+    readSubscriptionAccessToken: async () => {
+      reads++;
+      return token;
+    },
+    fetch: mintFetch(() => {
+      mintCalls++;
+      return Response.json({
+        is_subs_active: true,
+        api_key: mintedKey,
+        base_url: "https://api.meta.ai/v1",
+      });
+    }),
+  };
+  const result = await prepareMuseSubscriptionHeaders(options);
+  assert.notEqual(result, input);
+  const sessionId = result.get("x-tbh-session-id");
+  const traceparent = result.get("traceparent");
+  assert.match(sessionId ?? "", /^[a-f0-9-]{36}$/);
+  assert.match(traceparent ?? "", /^00-[a-f0-9]{32}-[a-f0-9]{16}-01$/);
+  assert.deepEqual(Object.fromEntries(result), {
+    authorization: `Bearer ${mintedKey}`,
+    "user-agent": museUserAgent,
+    "x-client-id": "tbh:exec",
+    "x-tbh-session-id": sessionId,
+    "x-meta-ai-gateway-session-id": sessionId,
+    "x-tbh-thread-id": sessionId,
+    "x-tbh-root-session-id": sessionId,
+    "x-tbh-agent-role": "main",
+    accept: "text/event-stream",
+    "accept-encoding": "gzip,deflate,br",
+    "content-type": "application/json; charset=utf-8",
+    "x-tbh-contributor-mode": "1",
+    traceparent,
+  });
+  assert.equal(input.get("authorization"), `Bearer ${cachedKey}`);
+  assert.equal(input.get("x-tbh-contributor-mode"), "0");
+
+  input.set("x-tbh-contributor-mode", "1");
+  const standard = await prepareMuseSubscriptionHeaders({
+    ...options,
+    modelId: "muse-ember-1.0",
+  });
+  assert.equal(standard.has("x-tbh-contributor-mode"), false);
+  assert.equal(standard.get("authorization"), `Bearer ${mintedKey}`);
+  assert.notEqual(standard.get("x-tbh-session-id"), sessionId);
+  token = undefined;
+  await assert.rejects(prepareMuseSubscriptionHeaders(options), {
+    message: "Configured Muse subscription credential is unavailable.",
+  });
+  assert.equal(reads, 3, "the host reader is consulted even on a warm cache");
+  assert.equal(mintCalls, 1, "the valid source can reuse the existing mint");
+}
+
 await testAuthResolution();
 await testMissingAuthIsSafe();
 await testApiKeyOnlyLoginIsNotTreatedAsSubscription();
@@ -1591,6 +1803,9 @@ await testContributorModeAndWireModel();
 await testRequestHookRejectsUntrustedEndpoint();
 await testMissingKeyFailsWithoutLeakingCredentials();
 await testEmbeddedHostOwnsItsSubscription();
+await testStatelessHeadersRequireExactRouteAndAppToken();
+await testStatelessHeadersRespectCancellationAndRedactFailures();
+await testStatelessHeadersUseSharedMintAndFreshTrustedHeaders();
 await testEarlyV2PreviewFailsClearly();
 
 console.log("ok - Muse Code OAuth subscription credentials are required");
@@ -1604,4 +1819,5 @@ console.log(
 );
 console.log("ok - request hook adds credentials only to the Muse endpoint");
 console.log("ok - contributor header and Ember wire model override");
+console.log("ok - stateless Muse headers require the fixed route and app OAuth");
 console.log("ok - unsupported early V2 preview fails with an upgrade hint");
