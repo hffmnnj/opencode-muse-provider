@@ -12,7 +12,7 @@ import {
 import { AI } from "@opencode/ai/promise";
 import { protocol } from "@opencode/ai/protocols/meta-responses";
 import { responses } from "@opencode/ai/providers/meta";
-import sourceMusePlugin from "../src/plugin.js";
+import sourceMusePlugin, { createMusePlugin } from "../src/plugin.js";
 import builtMusePlugin from "../dist/index.js";
 import {
   invalidateMuseSubscriptionKeys,
@@ -1478,6 +1478,93 @@ async function testEarlyV2PreviewFailsClearly() {
   }, /older catalog API, whose provider loader is incompatible/);
 }
 
+async function testEmbeddedHostOwnsItsSubscription() {
+  const directory = await mkdtemp(
+    join(testBaseDirectory, "muse-embedded-auth-"),
+  );
+  try {
+    const authPath = await writeSubscriptionAuth(directory);
+    await withEnvironment({ MUSE_AUTH_PATH: authPath }, async () => {
+      invalidateMuseSubscriptionKeys();
+      let reads = 0;
+      let mints = 0;
+      let token: string | undefined = oauthToken;
+      let rejectLookup = false;
+      globalThis.fetch = mintFetch(() => {
+        mints++;
+        return Response.json({ is_subs_active: true, api_key: mintedKey });
+      });
+      const { hooks } = await captureRegistration(
+        createMusePlugin({
+          readSubscriptionAccessToken: async (signal) => {
+            assert(signal instanceof AbortSignal);
+            reads++;
+            if (rejectLookup) throw new Error("private fixture detail");
+            return token;
+          },
+        }),
+      );
+      const hook = hooks.find(({ event }) => event === "http.request");
+      assert(hook);
+      const request = () =>
+        new Request("https://api.meta.ai/v1/responses", {
+          method: "POST",
+          body: JSON.stringify({
+            model: "muse-spark-1.3-contributor",
+            input: [],
+          }),
+        });
+      const good = { request: request() };
+      await hook.handler(good);
+      assert.equal(
+        good.request.headers.get("authorization"),
+        `Bearer ${mintedKey}`,
+      );
+      assert.equal(good.request.redirect, "error");
+      assert.equal(reads, 1);
+      assert.equal(mints, 1);
+
+      token = undefined;
+      const revoked = { request: request() };
+      await assert.rejects(
+        async () => hook.handler(revoked),
+        /Configured Muse subscription credential is unavailable/,
+      );
+      assert.equal(revoked.request.headers.has("authorization"), false);
+      assert.equal(reads, 2);
+      assert.equal(
+        mints,
+        1,
+        "revocation cannot use a cached key or inherited CLI login",
+      );
+
+      rejectLookup = true;
+      const failed = { request: request() };
+      await assert.rejects(async () => hook.handler(failed), {
+        message: "Configured Muse subscription credential is unavailable.",
+      });
+      assert.equal(failed.request.headers.has("authorization"), false);
+      assert.equal(reads, 3);
+      assert.equal(mints, 1);
+
+      const wrong = new Request("https://muse-probe.invalid/v1/responses", {
+        method: "POST",
+      });
+      await assert.rejects(
+        async () => hook.handler({ request: wrong }),
+        /unexpected endpoint/,
+      );
+      assert.equal(
+        reads,
+        3,
+        "untrusted endpoint never reaches the credential source",
+      );
+    });
+  } finally {
+    await removeFixtureDirectory(directory);
+  }
+}
+
 await testAuthResolution();
 await testMissingAuthIsSafe();
 await testApiKeyOnlyLoginIsNotTreatedAsSubscription();
@@ -1503,6 +1590,7 @@ await testSubscriptionAuthReplacesConfiguredApiKey();
 await testContributorModeAndWireModel();
 await testRequestHookRejectsUntrustedEndpoint();
 await testMissingKeyFailsWithoutLeakingCredentials();
+await testEmbeddedHostOwnsItsSubscription();
 await testEarlyV2PreviewFailsClearly();
 
 console.log("ok - Muse Code OAuth subscription credentials are required");

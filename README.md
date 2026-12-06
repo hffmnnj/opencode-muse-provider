@@ -121,6 +121,14 @@ agent sessions rather than providing a drop-in raw-model transport for OpenCode 
 
 ## Credentials
 
+Embedded OpenCode hosts that already own a Muse subscription can register
+`createMusePlugin({ readSubscriptionAccessToken })` instead of the default
+plugin. The async callback is server-side and receives the request's abort
+signal. Return the subscription OAuth token, not the minted model API key.
+The plugin resolves it before each request; an absent token or callback failure
+never falls back to the CLI login, an inherited environment key, or a cached
+minted key. The ordinary default export still uses the Muse CLI login file.
+
 Sign in with the Muse Code subscription using `muse login`. At request time, the
 plugin reads the Muse CLI credential file at
 `${MUSE_AUTH_PATH:-${XDG_CONFIG_HOME:-~/.config}/muse/auth.json}` and requires an

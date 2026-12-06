@@ -2,6 +2,7 @@ import { Model, Plugin, Provider } from "@opencode/plugin";
 import {
   invalidateMuseSubscriptionKeys,
   resolveMuseSubscriptionKey,
+  type SubscriptionAccessTokenSource,
 } from "./auth.js";
 import { maskMuseToolDescriptions } from "./tool-descriptions.js";
 import { prepareMuseContributorRequest } from "./contributor.js";
@@ -130,20 +131,27 @@ const models = MODELS.map(({ id, name, limit, defaultEffort, maxEffort }) => ({
   })),
 }));
 
-async function addMuseRequestHeaders(request: Request): Promise<void> {
+async function addMuseRequestHeaders(
+  request: Request,
+  readSubscriptionAccessToken?: SubscriptionAccessTokenSource,
+): Promise<void> {
   validateMuseRequestURL(request.url);
 
   const subscriptionKey = await resolveMuseSubscriptionKey({
     signal: request.signal,
+    readSubscriptionAccessToken,
   });
   if (!subscriptionKey) {
     throw new Error(
-      "No Muse Code subscription login found. Run `muse login` and ensure its OAuth credentials are available in the Muse auth file.",
+      readSubscriptionAccessToken
+        ? "Configured Muse subscription credential is unavailable."
+        : "No Muse Code subscription login found. Run `muse login` and ensure its OAuth credentials are available in the Muse auth file.",
     );
   }
 
   // Replace any API-key auth OpenCode may have resolved from environment or
   // provider config: this integration is specifically for Muse Code login.
+  request.signal.throwIfAborted();
   setMuseRequestHeaders(request.headers, subscriptionKey);
 }
 
@@ -231,44 +239,55 @@ async function registerProvider(ctx: unknown): Promise<void> {
   );
 }
 
-export default Plugin.define({
-  id: "muse",
-  async setup(ctx) {
-    await registerProvider(ctx);
+export interface MusePluginOptions {
+  /** Resolve the host-owned Muse subscription OAuth token, never an API key. */
+  readonly readSubscriptionAccessToken?: SubscriptionAccessTokenSource;
+}
 
-    await ctx.session.hook(
-      "http.request",
-      async (event) => {
-        await addMuseRequestHeaders(event.request);
-        event.request = await prepareMuseContributorRequest(event.request);
-        event.request = new Request(
-          await prepareMuseToolRequest(event.request),
-          {
-            redirect: "error",
-          },
-        );
-      },
-      { providerID: PROVIDER_ID },
-    );
+export function createMusePlugin({
+  readSubscriptionAccessToken,
+}: MusePluginOptions = {}): Plugin.Plugin {
+  return Plugin.define({
+    id: "muse",
+    async setup(ctx) {
+      await registerProvider(ctx);
 
-    for (const kind of ["context", "compaction", "generate"] as const) {
       await ctx.session.hook(
-        kind,
-        (event) => maskMuseToolDescriptions(event.tools),
+        "http.request",
+        async (event) => {
+          await addMuseRequestHeaders(event.request, readSubscriptionAccessToken);
+          event.request = await prepareMuseContributorRequest(event.request);
+          event.request = new Request(
+            await prepareMuseToolRequest(event.request),
+            {
+              redirect: "error",
+            },
+          );
+        },
         { providerID: PROVIDER_ID },
       );
-    }
 
-    await ctx.session.hook(
-      "http.response",
-      async (event) => {
-        if (event.response.status === 401 || event.response.status === 403) {
-          // Re-mint on the next request instead of reusing a rejected key.
-          invalidateMuseSubscriptionKeys();
-        }
-        event.response = await restoreMuseToolResponse(event.response);
-      },
-      { providerID: PROVIDER_ID },
-    );
-  },
-});
+      for (const kind of ["context", "compaction", "generate"] as const) {
+        await ctx.session.hook(
+          kind,
+          (event) => maskMuseToolDescriptions(event.tools),
+          { providerID: PROVIDER_ID },
+        );
+      }
+
+      await ctx.session.hook(
+        "http.response",
+        async (event) => {
+          if (event.response.status === 401 || event.response.status === 403) {
+            // Re-mint on the next request instead of reusing a rejected key.
+            invalidateMuseSubscriptionKeys();
+          }
+          event.response = await restoreMuseToolResponse(event.response);
+        },
+        { providerID: PROVIDER_ID },
+      );
+    },
+  });
+}
+
+export default createMusePlugin();
