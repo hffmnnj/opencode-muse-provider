@@ -25,7 +25,8 @@ const SPARK_LIMIT = { context: 1_048_576, output: 131_072 };
 const WONDER_LIMIT = { context: 1_007_997, output: 128_000 };
 // Muse Ember 1.0 advertises 524,288 output tokens in the public docs; the
 // plugin conservatively mirrors the Spark configured cap until the Muse Code
-// subscription catalog is verified for Ember.
+// subscription catalog is verified for Ember. Muse Ember 1.1 mirrors the
+// same unverified cap until its subscription catalog limits are verified.
 const EMBER_LIMIT = SPARK_LIMIT;
 
 type ReasoningEffort = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
@@ -64,6 +65,20 @@ const MODELS: readonly MuseModelSpec[] = [
   {
     id: "muse-ember-1.0-contributor",
     name: "Muse Ember 1.0 Contributor",
+    limit: EMBER_LIMIT,
+    defaultEffort: "low",
+    maxEffort: "max",
+  },
+  {
+    id: "muse-ember-1.1",
+    name: "Muse Ember 1.1",
+    limit: EMBER_LIMIT,
+    defaultEffort: "low",
+    maxEffort: "max",
+  },
+  {
+    id: "muse-ember-1.1-contributor",
+    name: "Muse Ember 1.1 Contributor",
     limit: EMBER_LIMIT,
     defaultEffort: "low",
     maxEffort: "max",
@@ -255,7 +270,10 @@ export function createMusePlugin({
       await ctx.session.hook(
         "http.request",
         async (event) => {
-          await addMuseRequestHeaders(event.request, readSubscriptionAccessToken);
+          await addMuseRequestHeaders(
+            event.request,
+            readSubscriptionAccessToken,
+          );
           event.request = await prepareMuseContributorRequest(event.request);
           event.request = new Request(
             await prepareMuseToolRequest(event.request),
