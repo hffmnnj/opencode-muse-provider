@@ -545,6 +545,38 @@ async function testV2ProviderRegistration(plugin: typeof sourceMusePlugin) {
       ],
     },
     {
+      id: "muse-ember-1.1",
+      name: "Muse Ember 1.1",
+      limit: { context: 1_048_576, output: 131_072 },
+      defaultEffort: "low",
+      variants: [
+        ["none", "minimal"],
+        ["minimal", "minimal"],
+        ["low", "low"],
+        ["medium", "medium"],
+        ["high", "high"],
+        ["xhigh", "xhigh"],
+        ["max", "max"],
+        ["ultra", "max"],
+      ],
+    },
+    {
+      id: "muse-ember-1.1-contributor",
+      name: "Muse Ember 1.1 Contributor",
+      limit: { context: 1_048_576, output: 131_072 },
+      defaultEffort: "low",
+      variants: [
+        ["none", "minimal"],
+        ["minimal", "minimal"],
+        ["low", "low"],
+        ["medium", "medium"],
+        ["high", "high"],
+        ["xhigh", "xhigh"],
+        ["max", "max"],
+        ["ultra", "max"],
+      ],
+    },
+    {
       id: "muse-wonder-1.0",
       name: "Muse Wonder 1.0",
       limit: { context: 1_007_997, output: 128_000 },
@@ -610,12 +642,12 @@ async function testV2ProviderRegistration(plugin: typeof sourceMusePlugin) {
     },
   ];
 
-  assert.equal(provider.models.length, 8);
+  assert.equal(provider.models.length, 10);
   assert.deepEqual(
     provider.models.map(({ id }) => id),
     expectedModels.map(({ id }) => id),
   );
-  assert.equal(new Set(provider.models.map(({ id }) => id)).size, 8);
+  assert.equal(new Set(provider.models.map(({ id }) => id)).size, 10);
 
   for (const model of provider.models) {
     const expected = expectedModels.find(({ id }) => id === model.id);
@@ -728,6 +760,8 @@ async function testExistingProviderModelsArePreserved() {
       "muse-spark-1.3-contributor",
       "muse-ember-1.0",
       "muse-ember-1.0-contributor",
+      "muse-ember-1.1",
+      "muse-ember-1.1-contributor",
       "muse-wonder-1.0",
       "muse-wonder-1.0-contributor",
       "muse-wonder-full-1.0",
@@ -773,8 +807,8 @@ async function testCollidingBuiltinOverrideIsPreservedOnce() {
   const first = await captureRegistration(sourceMusePlugin, existing);
   assert.deepEqual(first.provider.models[0], collidingOverride);
   assert.deepEqual(first.provider.models[1], unrelatedModel);
-  // 2 user models + 8 built-ins minus the 1 colliding wonder entry.
-  assert.equal(first.provider.models.length, 9);
+  // 2 user models + 10 built-ins minus the 1 colliding wonder entry.
+  assert.equal(first.provider.models.length, 11);
   assert.deepEqual(
     first.provider.models.map(({ id }) => id),
     [
@@ -784,6 +818,8 @@ async function testCollidingBuiltinOverrideIsPreservedOnce() {
       "muse-spark-1.3-contributor",
       "muse-ember-1.0",
       "muse-ember-1.0-contributor",
+      "muse-ember-1.1",
+      "muse-ember-1.1-contributor",
       "muse-wonder-1.0-contributor",
       "muse-wonder-full-1.0",
       "muse-wonder-full-1.0-contributor",
@@ -795,7 +831,7 @@ async function testCollidingBuiltinOverrideIsPreservedOnce() {
   );
 
   const second = await captureRegistration(sourceMusePlugin, first.provider);
-  assert.equal(second.provider.models.length, 9);
+  assert.equal(second.provider.models.length, 11);
   assert.deepEqual(
     second.provider.models.map(({ id }) => id),
     first.provider.models.map(({ id }) => id),
@@ -812,7 +848,7 @@ async function testNativeImageToolEffortAndSummaryRequests(
   plugin: typeof sourceMusePlugin,
 ) {
   const { provider, hooks } = await captureRegistration(plugin);
-  assert.equal(provider.models.length, 8);
+  assert.equal(provider.models.length, 10);
   const hook = hooks[0];
   assert(hook);
   const configDirectory = await mkdtemp(
@@ -983,6 +1019,8 @@ async function testNativeImageToolEffortAndSummaryRequests(
             const expectedWire = JSON.parse(JSON.stringify(body));
             if (registered.id === "muse-ember-1.0-contributor") {
               expectedWire.model = "muse-ember-1.0";
+            } else if (registered.id === "muse-ember-1.1-contributor") {
+              expectedWire.model = "muse-ember-1.1";
             }
             assert.deepEqual(await event.request.json(), expectedWire);
           }
@@ -1376,36 +1414,35 @@ async function testContributorModeAndWireModel() {
   );
   await writeSubscriptionAuth(configDirectory);
   try {
-    await withEnvironment(
-      { XDG_CONFIG_HOME: configDirectory },
-      async () => {
-        const { hooks } = await captureRegistration(sourceMusePlugin);
-        const httpHook = hooks.find(({ event }) => event === "http.request");
-        assert(httpHook);
+    await withEnvironment({ XDG_CONFIG_HOME: configDirectory }, async () => {
+      const { hooks } = await captureRegistration(sourceMusePlugin);
+      const httpHook = hooks.find(({ event }) => event === "http.request");
+      assert(httpHook);
 
-        for (const [model, wireModel, header] of [
-          ["muse-spark-1.3-contributor", "muse-spark-1.3-contributor", "1"],
-          ["muse-ember-1.0-contributor", "muse-ember-1.0", "1"],
-          ["muse-ember-1.0", "muse-ember-1.0", null],
-        ] as const) {
-          const event = {
-            request: new Request("https://api.meta.ai/v1/responses", {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify({ model, input: [] }),
-            }),
-          };
-          await httpHook.handler(event);
-          const outbound = await event.request.json();
-          assert.equal(outbound.model, wireModel, `wire model for ${model}`);
-          assert.equal(
-            event.request.headers.get("x-tbh-contributor-mode"),
-            header,
-            `contributor header for ${model}`,
-          );
-        }
-      },
-    );
+      for (const [model, wireModel, header] of [
+        ["muse-spark-1.3-contributor", "muse-spark-1.3-contributor", "1"],
+        ["muse-ember-1.0-contributor", "muse-ember-1.0", "1"],
+        ["muse-ember-1.0", "muse-ember-1.0", null],
+        ["muse-ember-1.1-contributor", "muse-ember-1.1", "1"],
+        ["muse-ember-1.1", "muse-ember-1.1", null],
+      ] as const) {
+        const event = {
+          request: new Request("https://api.meta.ai/v1/responses", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ model, input: [] }),
+          }),
+        };
+        await httpHook.handler(event);
+        const outbound = await event.request.json();
+        assert.equal(outbound.model, wireModel, `wire model for ${model}`);
+        assert.equal(
+          event.request.headers.get("x-tbh-contributor-mode"),
+          header,
+          `contributor header for ${model}`,
+        );
+      }
+    });
   } finally {
     await removeFixtureDirectory(configDirectory);
   }
@@ -1819,5 +1856,7 @@ console.log(
 );
 console.log("ok - request hook adds credentials only to the Muse endpoint");
 console.log("ok - contributor header and Ember wire model override");
-console.log("ok - stateless Muse headers require the fixed route and app OAuth");
+console.log(
+  "ok - stateless Muse headers require the fixed route and app OAuth",
+);
 console.log("ok - unsupported early V2 preview fails with an upgrade hint");

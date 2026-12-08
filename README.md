@@ -37,6 +37,7 @@ V2 registers these models at runtime, so they do not need entries under
 `providers` in `opencode.json`. Open the V2 model selector with `/models` and
 choose a `muse/...` entry such as `muse/muse-spark-1.3-contributor`,
 `muse/muse-ember-1.0`, `muse/muse-ember-1.0-contributor`,
+`muse/muse-ember-1.1`, `muse/muse-ember-1.1-contributor`,
 `muse/muse-wonder-1.0`, `muse/muse-wonder-1.0-contributor`,
 `muse/muse-wonder-full-1.0`, or `muse/muse-wonder-full-1.0-contributor`.
 Registering a model does not change the configured default. If your machine has separate V1 and V2
@@ -44,11 +45,11 @@ executables, launch V2; this plugin is intentionally V2-only.
 
 ## Models and reasoning
 
-The plugin registers eight subscription models: `muse-spark-1.2-contributor`,
+The plugin registers ten subscription models: `muse-spark-1.2-contributor`,
 `muse-spark-1.3-contributor`, `muse-ember-1.0`, `muse-ember-1.0-contributor`,
-`muse-wonder-1.0`,
+`muse-ember-1.1`, `muse-ember-1.1-contributor`, `muse-wonder-1.0`,
 `muse-wonder-1.0-contributor`, `muse-wonder-full-1.0`, and
-`muse-wonder-full-1.0-contributor`. All eight advertise text and image input plus text output with tool use.
+`muse-wonder-full-1.0-contributor`. All ten advertise text and image input plus text output with tool use.
 Image support means image input natively (PNG/JPEG/GIF/WebP via OpenCode attachments → input_image);
 it is not image generation. Only text plus image input and text output are advertised.
 Structured outputs are not advertised because their behavior has not been
@@ -57,8 +58,9 @@ the plugin does not claim end-to-end parallel tool handling by OpenCode.
 Spark and Ember retain the plugin's configured limits (1,048,576-token context window and 131,072-token output limit).
 The public Muse Ember docs advertise a 524,288-token maximum output, but the effective Muse Code subscription-catalog
 limits for `muse-ember-1.0` were not verified when it was added; the plugin conservatively mirrors the Spark cap.
-Meta's [model documentation](https://dev.meta.ai/docs/models) describes the model families and subscription availability.
-Both Ember IDs were exercised live with Minimal reasoning through `muse exec` before registration.
+The same unverified-cap treatment applies to `muse-ember-1.1` until its
+subscription-catalog limits are verified. Meta's [model documentation](https://dev.meta.ai/docs/models) describes the model families and subscription availability.
+Both Ember 1.0 IDs were exercised live with Minimal reasoning through `muse exec` before registration; `muse-ember-1.1` appears in `muse exec --list-models` under Muse Code 1.4.25.
 The Wonder limits (1,007,997-token context and 128,000-token output) are the effective
 Muse Code CLI catalog limits for these subscription IDs; they are not claimed as a separate
 undocumented 131,072-token Wonder API ceiling. The public model docs do not list the
@@ -66,7 +68,7 @@ Contributor subscription IDs, so the installed Muse Code catalog is the source f
 subscription IDs and their effective limits (verified with Muse Code 1.4.6's provider catalog).
 Muse Wonder Full 1.0 models require a Power or Maximum plan. Contributor models
 (`muse-spark-1.2-contributor`, `muse-spark-1.3-contributor`,
-`muse-ember-1.0-contributor`,
+`muse-ember-1.0-contributor`, `muse-ember-1.1-contributor`,
 `muse-wonder-1.0-contributor`, and `muse-wonder-full-1.0-contributor`) carry the catalog
 data-use notice: your content, including inter-session messages, may be used for product improvement.
 Requests selected with a `-contributor` ID send `x-tbh-contributor-mode: 1`, matching the Muse CLI's
@@ -75,8 +77,10 @@ The public model docs describe Muse Ember as Standard-mode only with no Contribu
 `muse-ember-1.0-contributor` ID was initially reported as verified from `muse exec` output, but the
 CLI silently falls back to `muse-ember-1.0` when that ID is absent from the subscription catalog. As
 of Muse Code 1.4.25 neither `/muse-code/models` nor `/v1/models` lists an Ember Contributor model,
-and a direct `muse-ember-1.0-contributor` request returns 404. The plugin keeps the OpenCode ID for
-compatibility but sends `muse-ember-1.0` on the wire for it.
+and a direct `muse-ember-1.0-contributor` request returns 404. As of Muse Code 1.4.25
+`muse exec --list-models` likewise lists `muse-ember-1.1` with no Ember Contributor
+model. The plugin keeps the OpenCode IDs for compatibility but sends
+`muse-ember-1.0` and `muse-ember-1.1` on the wire for their Contributor IDs.
 Select a reasoning variant with `#variant`, for example:
 
 ```text

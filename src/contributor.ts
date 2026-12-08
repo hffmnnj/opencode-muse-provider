@@ -4,6 +4,7 @@ export const CONTRIBUTOR_MODE_HEADER = "x-tbh-contributor-mode";
 // contributor IDs that the Muse subscription catalog does not serve.
 export const CONTRIBUTOR_WIRE_MODELS: Readonly<Record<string, string>> = {
   "muse-ember-1.0-contributor": "muse-ember-1.0",
+  "muse-ember-1.1-contributor": "muse-ember-1.1",
 };
 
 type JsonObject = Record<string, unknown>;
