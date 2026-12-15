@@ -100,7 +100,12 @@ The plugin requests human-readable reasoning summaries automatically
 model's private chain of thought and encrypted replay data; only the summary
 text, when returned, is surfaced. Muse may legitimately omit a summary for a
 turn, so missing summary text does not by itself mean reasoning is disabled.
-Existing user-defined model overrides are preserved. See Meta's
+Existing user-defined model overrides are preserved. If a config entry
+pre-defines a built-in model ID with no variants (for example a limit-only
+`providers.muse.models` entry materialized before this plugin runs), the
+plugin fills in its reasoning variants and default settings for that model
+while preserving your limit, name, capabilities, and custom settings, so
+`#variant` selection keeps working in every location. See Meta's
 [reasoning summaries documentation](https://dev.meta.ai/docs/reasoning#summaries).
 
 ## Tool description compatibility

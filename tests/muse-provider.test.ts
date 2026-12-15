@@ -844,6 +844,98 @@ async function testCollidingBuiltinOverrideIsPreservedOnce() {
   );
 }
 
+async function testConfigStubModelsGainPluginVariants() {
+  // Some locations materialize built-in model IDs from config before the
+  // plugin transform runs (limit-only providers.muse.models entries). Those
+  // entries carry no variants, so preserving them verbatim makes any
+  // #variant selection fail at launch ("has no variants. Omit the variant.").
+  // The plugin must fill its reasoning variants and
+  // default settings while preserving the user's limit, name, capabilities,
+  // and custom settings.
+  const emberStub: CapturedProvider["models"][number] = {
+    id: "muse-ember-1.1-contributor",
+    name: "muse-ember-1.1-contributor",
+    capabilities: { tools: false, input: ["text"], output: ["text"] },
+    limit: { context: 400_000, output: 131_072 },
+    variants: [],
+  };
+  const sparkStub: CapturedProvider["models"][number] = {
+    id: "muse-spark-1.3-contributor",
+    name: "muse-spark-1.3-contributor",
+    capabilities: { tools: false, input: ["text"], output: ["text"] },
+    limit: { context: 400_000, output: 131_072 },
+    settings: { customOption: "preserved" },
+    variants: [],
+  };
+  const existing: CapturedProvider = {
+    info: {
+      activation: "enabled",
+      name: "My Muse configuration",
+      package: "@opencode/ai/providers/meta/responses",
+      settings: {
+        baseURL: "https://api.meta.ai/v1",
+        apiKey: "configured-key-must-be-replaced",
+      },
+    },
+    models: [emberStub, sparkStub],
+  };
+
+  const first = await captureRegistration(sourceMusePlugin, existing);
+  assert.equal(first.provider.models.length, 10);
+  assert.deepEqual(
+    first.provider.models.map(({ id }) => id),
+    [
+      "muse-ember-1.1-contributor",
+      "muse-spark-1.3-contributor",
+      "muse-spark-1.2-contributor",
+      "muse-ember-1.0",
+      "muse-ember-1.0-contributor",
+      "muse-ember-1.1",
+      "muse-wonder-1.0",
+      "muse-wonder-1.0-contributor",
+      "muse-wonder-full-1.0",
+      "muse-wonder-full-1.0-contributor",
+    ],
+  );
+
+  const [ember, spark] = first.provider.models;
+  assert(ember && spark);
+  // User config wins for limit, name, and capabilities.
+  assert.equal(ember.name, emberStub.name);
+  assert.deepEqual(ember.limit, emberStub.limit);
+  assert.deepEqual(ember.capabilities, emberStub.capabilities);
+  assert.deepEqual(ember.settings, {
+    reasoningEffort: "low",
+    reasoningSummary: "auto",
+  });
+  assert.deepEqual(
+    ember.variants.map(({ id, settings }) => [id, settings]),
+    [
+      ["none", { reasoningEffort: "minimal" }],
+      ["minimal", { reasoningEffort: "minimal" }],
+      ["low", { reasoningEffort: "low" }],
+      ["medium", { reasoningEffort: "medium" }],
+      ["high", { reasoningEffort: "high" }],
+      ["xhigh", { reasoningEffort: "xhigh" }],
+      ["max", { reasoningEffort: "max" }],
+      ["ultra", { reasoningEffort: "max" }],
+    ],
+  );
+  // Spark caps its top variants at xhigh; custom settings are preserved.
+  assert.deepEqual(spark.settings, {
+    reasoningEffort: "low",
+    reasoningSummary: "auto",
+    customOption: "preserved",
+  });
+  assert.deepEqual(spark.variants.find(({ id }) => id === "ultra")?.settings, {
+    reasoningEffort: "xhigh",
+  });
+
+  // Re-registration is a no-op: merged models are preserved as-is.
+  const second = await captureRegistration(sourceMusePlugin, first.provider);
+  assert.deepEqual(second.provider.models, first.provider.models);
+}
+
 async function testNativeImageToolEffortAndSummaryRequests(
   plugin: typeof sourceMusePlugin,
 ) {
@@ -1827,6 +1919,7 @@ await testToolDescriptionHooksAreMuseScoped(builtMusePlugin);
 await testToolDescriptionHooksAreMuseScoped(runtimeMusePlugin);
 await testExistingProviderModelsArePreserved();
 await testCollidingBuiltinOverrideIsPreservedOnce();
+await testConfigStubModelsGainPluginVariants();
 await testNativeImageToolEffortAndSummaryRequests(sourceMusePlugin);
 await testNativeImageToolEffortAndSummaryRequests(builtMusePlugin);
 await testMetaReasoningSummaryStreamProducesReadableReasoning();
@@ -1848,6 +1941,7 @@ await testEarlyV2PreviewFailsClearly();
 console.log("ok - Muse Code OAuth subscription credentials are required");
 console.log("ok - V2 provider registration and reasoning variants");
 console.log("ok - existing provider and model settings are preserved");
+console.log("ok - config-stub models gain plugin reasoning variants");
 console.log(
   "ok - native image, tool, effort, and reasoning summary request bodies",
 );
