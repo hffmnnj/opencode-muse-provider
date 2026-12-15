@@ -170,6 +170,39 @@ async function addMuseRequestHeaders(
   setMuseRequestHeaders(request.headers, subscriptionKey);
 }
 
+// A location's config may materialize a built-in model ID before this
+// plugin's transform runs (for example a limit-only `providers.muse.models`
+// entry). The host then presents that entry as the existing model, so
+// preserving it verbatim would drop the plugin's reasoning variants and any
+// later `#variant` selection fails with "has no variants". Fill only the
+// plugin-owned defaults the entry lacks; user-provided variants, settings,
+// limits, and names always win.
+function withBuiltinDefaults(
+  existingModel: Record<string, unknown>,
+  builtin: (typeof models)[number],
+): Record<string, unknown> {
+  const variants = existingModel["variants"];
+  if (Array.isArray(variants) && variants.length > 0) return existingModel;
+
+  const existingSettings = existingModel["settings"];
+  const settings = {
+    ...builtin.settings,
+    ...(existingSettings &&
+    typeof existingSettings === "object" &&
+    !Array.isArray(existingSettings)
+      ? (existingSettings as Record<string, unknown>)
+      : {}),
+  };
+  return {
+    ...existingModel,
+    ...(existingModel["capabilities"] === undefined
+      ? { capabilities: builtin.capabilities }
+      : {}),
+    settings,
+    variants: builtin.variants,
+  };
+}
+
 function providerDefinition() {
   return {
     info: {
@@ -237,13 +270,28 @@ async function registerProvider(ctx: unknown): Promise<void> {
         };
       });
 
+      const builtinByID = new Map(
+        models.map((model) => [String(model.id), model]),
+      );
+      let modelsChanged = false;
+      const existingModels = [...existing.models.entries()].map(
+        ([modelID, existingModel]) => {
+          const builtin = builtinByID.get(String(modelID));
+          if (!builtin || !existingModel || typeof existingModel !== "object") {
+            return existingModel;
+          }
+          const merged = withBuiltinDefaults(
+            existingModel as Record<string, unknown>,
+            builtin,
+          );
+          if (merged !== existingModel) modelsChanged = true;
+          return merged;
+        },
+      );
       const modelIDs = new Set(existing.models.keys());
       const additions = models.filter(({ id }) => !modelIDs.has(String(id)));
-      if (additions.length > 0) {
-        editor.models.set(PROVIDER_ID, [
-          ...existing.models.values(),
-          ...additions,
-        ]);
+      if (additions.length > 0 || modelsChanged) {
+        editor.models.set(PROVIDER_ID, [...existingModels, ...additions]);
       }
     });
     return;
